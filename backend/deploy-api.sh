@@ -65,7 +65,35 @@ pm2 save
 EOF
 }
 
+# The laptop is short on disk: a deploy leaves no build output behind, whether it succeeds or not.
+# The server installs and builds the release; nothing here uses local dependencies (no local
+# checks, the upload is the sources), so nothing is reinstalled before the next deploy. A local
+# `dist`, its `tsconfig.build.tsbuildinfo` (left alone, it would tell the next incremental build
+# that a deleted `dist` is up to date) and `node_modules` are only leftovers. A `nest start
+# --watch` running from this checkout lives in all three, so they are kept while one is. Its
+# process is `node …/@nestjs/cli/bin/nest.js start`, which a bare "nest start" never matches, and
+# the checkout's path keeps another project's dev server from counting. The local SQLite `data/`
+# and `dump.rdb` are not build output and stay. The size is `|| true`: `du` exits non-zero on a
+# single unreadable file, and errexit would end the trap before the `rm`.
+clean_local_build() {
+  local dev_server="$SCRIPT_DIR/node_modules/.*nest\.js start"
+  local freed=() dir
+  if pgrep -f "$dev_server" > /dev/null 2>&1; then
+    log "ℹ️  nest start is running from this checkout: local dist and node_modules kept"
+    return 0
+  fi
+  for dir in dist tsconfig.build.tsbuildinfo node_modules; do
+    if [ -e "$SCRIPT_DIR/$dir" ]; then
+      freed+=("$(du -sh "$SCRIPT_DIR/$dir" 2>/dev/null | cut -f1 || true) $dir")
+      rm -rf -- "${SCRIPT_DIR:?}/$dir"
+    fi
+  done
+  [ ${#freed[@]} -gt 0 ] && log "🧹 Local build output removed: ${freed[*]}"
+  return 0
+}
+
 deploy() {
+  trap clean_local_build EXIT
   cd "$SCRIPT_DIR"
 
   ######################################

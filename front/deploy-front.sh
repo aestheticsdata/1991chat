@@ -91,7 +91,37 @@ rm -rf "$BACKUP_DIR"
 EOF
 }
 
+# The laptop is short on disk: a deploy leaves no build output behind, whether it succeeds or not.
+# The server installs and builds the release; nothing here uses local dependencies (no local
+# checks, the upload is the sources), so nothing is reinstalled before the next deploy. A `next
+# build` from an earlier session leaves `.next` (and `out`) behind. A `next dev` running from this
+# checkout lives in `.next` and loads from `node_modules`, so both are kept while one is; the
+# checkout's path in the pattern keeps another project's dev server from counting. The size is
+# `|| true`: `du` exits non-zero on a single unreadable file, and errexit would end the trap before
+# the `rm`.
+clean_local_build() {
+  local dev_server="$SCRIPT_DIR/node_modules/.*next dev"
+  local freed=() dir
+  if [ -d "$SCRIPT_DIR/out" ]; then
+    freed+=("$(du -sh "$SCRIPT_DIR/out" 2>/dev/null | cut -f1 || true) out")
+    rm -rf -- "${SCRIPT_DIR:?}/out"
+  fi
+  if pgrep -f "$dev_server" > /dev/null 2>&1; then
+    log "ℹ️  next dev is running from this checkout: local .next and node_modules kept"
+  else
+    for dir in .next node_modules; do
+      if [ -d "$SCRIPT_DIR/$dir" ]; then
+        freed+=("$(du -sh "$SCRIPT_DIR/$dir" 2>/dev/null | cut -f1 || true) $dir")
+        rm -rf -- "${SCRIPT_DIR:?}/$dir"
+      fi
+    done
+  fi
+  [ ${#freed[@]} -gt 0 ] && log "🧹 Local build output removed: ${freed[*]}"
+  return 0
+}
+
 deploy() {
+  trap clean_local_build EXIT
   cd "$SCRIPT_DIR"
 
   local GIT_HASH
