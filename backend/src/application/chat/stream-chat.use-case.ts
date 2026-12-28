@@ -25,7 +25,9 @@ export interface ChatTurn {
  *    Throws *before* any HTTP response is written, so a bad conversation yields
  *    a clean 404 rather than a half-streamed SSE response.
  *  - stream(): forward LLM tokens, then persist the assistant reply (complete on
- *    success, error + partial content if the stream fails).
+ *    success, error + partial content if the stream fails). A reply stopped by
+ *    the client is complete with the text it had, as the front shows it; one
+ *    stopped before its first word is not kept.
  */
 @Injectable()
 export class StreamChatUseCase {
@@ -68,10 +70,15 @@ export class StreamChatUseCase {
       }
       assistant.complete();
     } catch (error) {
-      assistant.fail();
-      await this.conversations.addMessage(assistant); // keep the partial, failed reply
-      throw error;
+      // A real provider throws when it is aborted: that is a stop, not a failure.
+      if (!signal.aborted) {
+        assistant.fail();
+        await this.conversations.addMessage(assistant); // keep the partial, failed reply
+        throw error;
+      }
+      assistant.complete();
     }
+    if (signal.aborted && !assistant.content) return;
     await this.conversations.addMessage(assistant);
   }
 }
