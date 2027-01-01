@@ -46,7 +46,8 @@ async function bootstrap(): Promise<void> {
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true, forbidNonWhitelisted: true }));
   app.enableShutdownHooks();
 
-  await app.listen(config.port);
+  // This machine only: nginx and the front are the callers, and they run beside it.
+  await app.listen(config.port, "127.0.0.1");
   new Logger("Bootstrap").log(
     `Backend on http://localhost:${config.port} (LLM_PROVIDER=${config.llm.provider}, sessions in Redis)`,
   );
